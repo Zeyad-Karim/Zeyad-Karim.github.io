@@ -7,22 +7,31 @@ permalink: /about/
 
 <div class="about-grid">
   <div class="about-intro">
-    <p><strong>z3y4d</strong> is Zeyad Karim's public notebook for learning offensive security through controlled, reproducible practice.</p>
-    <p>The work here focuses on understanding how systems fail: enumerate the surface, trace the trust boundary, validate the finding, and write down the evidence. The archive spans vulnerable Linux machines, web-security labs, Android applications, reverse engineering, and Active Directory.</p>
-
-    <h2>Focus areas</h2>
-    <div class="skills-grid">
-      <div class="skill-item">Web &amp; API security</div><div class="skill-item">Active Directory</div><div class="skill-item">Android pentesting</div><div class="skill-item">Reverse engineering</div><div class="skill-item">DFIR fundamentals</div><div class="skill-item">Security automation</div>
+    <p><strong>I'm Zeyad Karim (z3y4d).</strong></p>
+    <p>I investigate authorization, authentication and client-side trust boundaries. My write-ups follow how I tested a hypothesis, what I could verify, and what I would check when reviewing a fix.</p>
+    <div class="social-links">
+      <a href="{{ '/writeups/' | relative_url }}">research library →</a>
+      <a href="https://www.linkedin.com/in/zeyad-karim/">LinkedIn ↗</a>
+      <a href="https://github.com/Zeyad-Karim">GitHub ↗</a>
     </div>
 
-    <h2>Working principles</h2>
+    <h2>Selected work</h2>
+    {% assign research_urls = site.posts | map: "url" %}
     <ul>
-      <li>Keep testing inside an intentionally vulnerable, CTF, academy, or otherwise authorized environment.</li>
-      <li>Prefer evidence and clear attack paths over tool lists.</li>
-      <li>Separate what the source material proves from what remains an open question.</li>
+      <li><a href="{{ '/writeups/allsafe-android/' | relative_url }}">Allsafe</a> · Twelve Android findings across local storage, component boundaries, WebView, and runtime controls.</li>
+      {% if research_urls contains '/writeups/portswigger-access-control/' %}
+      <li><a href="{{ '/writeups/portswigger-access-control/' | relative_url }}">Access Control Bypasses</a> · Four web labs{% if research_urls contains '/writeups/server-side-role-change-authorization/' %}, with a <a href="{{ '/writeups/server-side-role-change-authorization/' | relative_url }}">defensive test matrix</a> for a fictional role-change workflow{% endif %}.</li>
+      {% endif %}
+      {% if research_urls contains '/writeups/konoha-active-directory/' %}
+      <li><a href="{{ '/writeups/konoha-active-directory/' | relative_url }}">Konoha</a> · An Active Directory investigation through LDAP, Kerberos, and delegated permissions.</li>
+      {% endif %}
+      {% if research_urls contains '/writeups/forticlient-reverse-engineering/' %}
+      <li><a href="{{ '/writeups/forticlient-reverse-engineering/' | relative_url }}">FortiClient Android</a> · A controlled comparison and static trace of credential storage in a lab sample.</li>
+      {% endif %}
+      {% if research_urls contains '/writeups/undercut-gpt-partition-metadata/' %}
+      <li><a href="{{ '/writeups/undercut-gpt-partition-metadata/' | relative_url }}">Undercut</a> · Disk metadata forensics from VuwCTF and part of my <a href="{{ '/ctf/' | relative_url }}">competition writing</a>.</li>
+      {% endif %}
     </ul>
-
-    <div class="social-links"><a href="https://github.com/Zeyad-Karim" target="_blank" rel="noopener">github ↗</a><a href="{{ '/writeups/' | relative_url }}">research library →</a></div>
 
     <section aria-labelledby="about-projects">
       <h2 id="about-projects">Projects</h2>
@@ -40,6 +49,11 @@ permalink: /about/
   </div>
   <aside class="about-aside">
     <h2>profile.txt</h2>
-    <dl><dt>alias</dt><dd>z3y4d</dd><dt>practice</dt><dd>offensive security<br>security research</dd><dt>toolbox</dt><dd>Kali · Nmap · Burp<br>Metasploit · Frida · JADX</dd><dt>publishing</dt><dd>Jekyll / GitHub Pages</dd></dl>
+    <dl>
+      <dt>Alias</dt><dd>z3y4d</dd>
+      <dt>Practice</dt><dd>Authorized security testing and remediation-focused reporting</dd>
+      <dt>Toolbox</dt><dd>Burp Suite · JADX · Frida · Nmap · BloodHound</dd>
+      <dt>Competition writing</dt><dd><a href="{{ '/ctf/' | relative_url }}">Portfolio index</a> · <a href="https://z3y4d-k4r1m.medium.com/">Medium</a></dd>
+    </dl>
   </aside>
 </div>

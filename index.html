@@ -10,37 +10,53 @@ description: "Zeyad Karim's offensive security research notebook covering web, A
         <div class="terminal-label">z3y4d@security:~$</div>
         <h1 class="hero-title">Zeyad <span class="accent">Karim</span></h1>
         <p class="hero-role">Cybersecurity Engineer</p>
-        <p class="hero-description">A field notebook for breaking down vulnerable systems, tracing attack paths, and turning hands-on labs into clear, reproducible research.</p>
+        <p class="hero-description">I trace security failures through requests, code and runtime behavior, then document the evidence and what to fix.</p>
         <div class="hero-actions">
           <a href="{{ '/writeups/' | relative_url }}" class="btn btn-primary">explore research <span>→</span></a>
-          <a href="{{ '/about/' | relative_url }}" class="btn btn-outline">about me</a>
+          <a href="https://www.linkedin.com/in/zeyad-karim/" class="btn btn-outline">LinkedIn ↗</a>
+          <a href="{{ '/ctf/' | relative_url }}" class="btn btn-outline">CTF writing</a>
           <a href="https://github.com/Zeyad-Karim" target="_blank" rel="noopener" class="btn btn-outline">github ↗</a>
         </div>
       </div>
       <aside class="hero-panel" aria-label="Current focus areas">
         <div class="panel-top"><span>focus_areas.yml</span><span>active</span></div>
+        {% assign research_urls = site.posts | map: "url" %}
         <ul class="focus-list">
-          <li>Web &amp; API Security</li><li>Active Directory</li><li>Android Security</li><li>Reverse Engineering</li><li>DFIR &amp; Automation</li>
+          {% if research_urls contains '/writeups/portswigger-access-control/' %}
+          <li><a href="{{ '/writeups/portswigger-access-control/' | relative_url }}">Web &amp; API Security</a></li>
+          {% elsif research_urls contains '/writeups/root-me-web-exploitation/' %}
+          <li><a href="{{ '/writeups/root-me-web-exploitation/' | relative_url }}">Web &amp; API Security</a></li>
+          {% endif %}
+          <li><a href="{{ '/writeups/allsafe-android/' | relative_url }}">Android Security</a></li>
+          {% if research_urls contains '/writeups/konoha-active-directory/' %}
+          <li><a href="{{ '/writeups/konoha-active-directory/' | relative_url }}">Active Directory</a></li>
+          {% endif %}
+          {% if research_urls contains '/writeups/forticlient-reverse-engineering/' %}
+          <li><a href="{{ '/writeups/forticlient-reverse-engineering/' | relative_url }}">Reverse Engineering</a></li>
+          {% endif %}
+          {% if research_urls contains '/writeups/undercut-gpt-partition-metadata/' %}
+          <li><a href="{{ '/writeups/undercut-gpt-partition-metadata/' | relative_url }}">Digital Forensics</a></li>
+          {% endif %}
         </ul>
       </aside>
-    </div>
-  </section>
-
-  <section class="container" aria-label="Portfolio stats">
-    <div class="stats-strip">
-      <div class="stat"><span class="stat-value">{{ site.posts | size }}</span><span class="stat-label">research notes</span></div>
-      <div class="stat"><span class="stat-value">{% assign platforms = site.posts | map: "platform" | uniq %}{{ platforms | size }}</span><span class="stat-label">platforms</span></div>
-      <div class="stat"><span class="stat-value">{% assign categories = site.posts | map: "category" | uniq %}{{ categories | size }}</span><span class="stat-label">focus areas</span></div>
     </div>
   </section>
 
   <section class="container home-section">
     <div class="section-head"><h2>Featured research</h2><a href="{{ '/writeups/' | relative_url }}">view all notes →</a></div>
     <div class="research-grid">
-      {% assign featured = site.posts | where: "featured", true %}
+      {% assign featured = site.posts | where: "featured", true | sort: "featured_order" %}
       {% for post in featured limit:3 %}
       <a class="research-card" href="{{ post.url | relative_url }}"><span class="card-kicker">{{ post.category }} / {{ post.difficulty }}</span><h3>{{ post.title }}</h3><p>{{ post.description }}</p><div class="card-footer">{% for tag in post.tags limit:3 %}<span class="tag">#{{ tag }}</span>{% endfor %}</div></a>
       {% endfor %}
+    </div>
+  </section>
+
+  <section class="container" aria-label="Portfolio stats">
+    <div class="stats-strip">
+      <div class="stat"><span class="stat-value">{{ site.posts | size }}</span><span class="stat-label">research notes</span></div>
+      <div class="stat"><span class="stat-value">{% include research-platforms.html %}{{ platforms | size }}</span><span class="stat-label">platforms</span></div>
+      <div class="stat"><span class="stat-value">{% assign categories = site.posts | map: "category" | uniq %}{{ categories | size }}</span><span class="stat-label">categories</span></div>
     </div>
   </section>
 
@@ -50,13 +66,6 @@ description: "Zeyad Karim's offensive security research notebook covering web, A
       {% for post in site.posts limit:3 %}
       <a class="research-card" href="{{ post.url | relative_url }}"><span class="card-kicker">{{ post.platform }} / {{ post.date | date: "%b %d, %Y" }}</span><h3>{{ post.title }}</h3><p>{{ post.description }}</p><div class="card-footer">{% for tag in post.tags limit:3 %}<span class="tag">#{{ tag }}</span>{% endfor %}</div></a>
       {% endfor %}
-    </div>
-  </section>
-
-  <section class="container home-section">
-    <div class="section-head"><h2>Areas of practice</h2></div>
-    <div class="expertise-grid">
-      <div class="expertise-item"><span>01</span><strong>Web &amp; API security</strong></div><div class="expertise-item"><span>02</span><strong>Active Directory paths</strong></div><div class="expertise-item"><span>03</span><strong>Android &amp; mobile testing</strong></div><div class="expertise-item"><span>04</span><strong>Reverse engineering</strong></div><div class="expertise-item"><span>05</span><strong>DFIR investigations</strong></div><div class="expertise-item"><span>06</span><strong>Security automation</strong></div>
     </div>
   </section>
 

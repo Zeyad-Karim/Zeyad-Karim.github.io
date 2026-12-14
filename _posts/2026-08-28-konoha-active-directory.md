@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "Konoha: From LDAP Discovery to an Active Directory WriteOwner Path"
 date: 2026-08-28

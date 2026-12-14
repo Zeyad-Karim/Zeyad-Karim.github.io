@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "Kioptrix Level 1: Two Paths from Apache to Root"
 date: 2025-09-22

@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "PortSwigger Web Security Academy: File Upload Validation"
 date: 2026-08-28

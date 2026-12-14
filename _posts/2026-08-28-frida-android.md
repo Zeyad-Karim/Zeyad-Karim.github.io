@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "Frida 0x1: Finding the Input That Unlocks the Flag"
 date: 2026-08-28

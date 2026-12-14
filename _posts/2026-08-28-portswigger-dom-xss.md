@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "PortSwigger Web Security Academy: DOM XSS Sinks"
 date: 2026-08-28

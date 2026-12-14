@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "PortSwigger Web Security Academy: Authentication Logic Failures"
 date: 2026-08-28

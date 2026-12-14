@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "PortSwigger Web Security Academy: Access Control Bypasses"
 date: 2026-08-28

@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "Metasploitable 1: Mapping a Deliberately Broken Attack Surface"
 date: 2025-09-23

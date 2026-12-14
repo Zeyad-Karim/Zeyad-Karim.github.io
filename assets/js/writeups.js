@@ -14,7 +14,7 @@
       var matchesQuery = !query || card.dataset.search.indexOf(query) !== -1;
       var matchesFilters = filters.every(function (filter) {
         var value = filter.value.toLowerCase();
-        return !value || card.dataset[filter.dataset.libraryFilter] === value;
+        return !value || card.dataset[filter.dataset.libraryFilter].split("|").indexOf(value) !== -1;
       });
       var show = matchesQuery && matchesFilters;
       card.classList.toggle("is-hidden", !show);

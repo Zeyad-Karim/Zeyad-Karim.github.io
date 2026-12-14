@@ -7,13 +7,13 @@ platform: "Android Security Lab"
 difficulty: "Medium"
 category: "Android"
 featured: true
+featured_order: 1
 description: "A hands-on assessment of the intentionally vulnerable Allsafe APK, moving from static analysis and local data exposure to component abuse, WebView attacks, TLS interception, and runtime instrumentation."
-image: "/assets/writeups/allsafe-android/allsafe-logo.jpg"
-reading_time: "24 min"
+reading_time: "13 min"
 tags: [android, mobile, jadx, adb, frida, firebase, webview, rootbeer]
 techniques: [static analysis, dynamic instrumentation, local storage review, IPC testing, traffic interception]
 tools: [JADX, ADB, logcat, Frida, Burp Suite]
-disclaimer: "This assessment was performed against the intentionally vulnerable Allsafe Android application in an authorized training environment. Credentials, endpoints, and challenge values shown in this article belong to the lab. Backend identifiers and active-looking configuration have been redacted."
+disclaimer: "This assessment covers the intentionally vulnerable Allsafe Android application in an authorized training environment."
 toc_items:
   - id: "assessment-overview"
     label: "Assessment overview"
@@ -47,18 +47,15 @@ toc_items:
     label: "Conclusion"
 ---
 
-<figure class="evidence">
-  <img src="{{ '/assets/writeups/allsafe-android/allsafe-logo.jpg' | relative_url }}" alt="Allsafe intentionally vulnerable Android application logo" width="1024" height="1024">
-  <figcaption>Allsafe project logo. Source: <a href="https://github.com/t0thkr1s/allsafe-android">t0thkr1s/allsafe-android</a>.</figcaption>
-</figure>
-
 <div class="info-box"><table><tr><td>Application</td><td><code>infosecadventures.allsafe</code></td></tr><tr><td>Objective</td><td>Assess common Android security failures from discovery through validation</td></tr><tr><td>Approach</td><td>JADX review, ADB, logcat, Frida, and intercepted traffic</td></tr><tr><td>Assessment type</td><td>Hands-on Android penetration testing lab</td></tr></table></div>
 
 ## Assessment overview {#assessment-overview}
 
 Allsafe is an intentionally vulnerable Android application built to make insecure design decisions visible. That makes it useful for more than collecting flags: each challenge can be treated like a small mobile assessment, with a hypothesis, a test, an observable result, and a remediation.
 
-I worked through the application in roughly the same order I would use during a real review. I began with what the running app exposed without decompilation, moved into JADX and on-device storage, followed trust boundaries across Android components, and finished with Frida-assisted runtime testing. The goal was not just to make the challenge say “Done,” but to understand why the control failed.
+Allsafe is a training app by [t0thkr1s](https://vwad.owasp.org/app/allsafe-android/). I worked through the application in roughly the same order I would use during a real review. I began with what the running app exposed without decompilation, moved into JADX and on-device storage, followed trust boundaries across Android components, and finished with Frida-assisted runtime testing. The goal was not just to make the challenge say “Done,” but to understand why the control failed.
+
+**Reading path.** Start with the [exported receiver](#broadcast-receiver) for an Android component boundary, continue to the [WebView](#webview) for separate script and file-access proofs, and finish with [runtime cryptography](#weak-cryptography) for what instrumentation exposed inside the application process.
 
 ### Methodology
 
@@ -66,7 +63,7 @@ My workflow combined four perspectives:
 
 1. **Runtime observation:** watch logs, application responses, notifications, and network behavior while exercising a feature.
 2. **Static analysis:** search UI strings in JADX, trace them to handlers, inspect resources, and identify client-side decisions.
-3. **Platform testing:** use ADB to inspect app-private lab data and invoke an exported component directly.
+3. **Platform testing:** use ADB to inspect app-private lab data and examine how an exported component handled input from outside the app.
 4. **Dynamic instrumentation:** hook selected Java methods with Frida to test whether client-side controls survive runtime modification.
 
 During the lab, I focused on the techniques I actually used. Where the application suggested an alternative approach, such as brute-forcing the PIN or patching the APK, I identified it separately instead of presenting it as a path I performed.
@@ -86,24 +83,17 @@ During the lab, I focused on the techniques I actually used. Where the applicati
 | 7 | Root detection bypass | Hooking `RootBeer.isRooted()` changed the security decision | Treat root detection as telemetry, not an authorization boundary |
 | 8 | `FLAG_SECURE` bypass | Runtime instrumentation removed screenshot protection | Minimize sensitive display data and layer UI hardening with real access control |
 | 9 | Exported receiver | An external broadcast controlled the server, note, and notification text | Make the receiver private or protect and validate every input |
-| 10 | WebView XSS and file access | JavaScript executed and `file:///etc/hosts` loaded | Disable unnecessary JavaScript/file access and allowlist content |
+| 10 | WebView XSS and file access | JavaScript executed and a device hosts file loaded | Disable unnecessary JavaScript/file access and allowlist content |
 | 11 | Certificate pinning bypass | A public Frida hook allowed the request to appear in the proxy | Use pinning as defense in depth and keep server controls authoritative |
 | 12 | Runtime crypto exposure | A Frida hook observed key material and `AES/CBC/PKCS5Padding` metadata | Use Android Keystore and authenticated encryption; avoid client-held secrets |
 
 ## 1. Insecure logging {#insecure-logging}
 
-I started with the challenge that required no decompilation. After opening the logging screen, I identified the Allsafe process and filtered logcat to that PID:
+**Evidence.** I started with the running app and filtered logcat to the Allsafe process. After I submitted a test value, the tagged log line included that same value in clear text.
 
-```bash
-pidof -s infosecadventures.allsafe
-logcat --pid <PID>
-```
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/log-evidence.webp' | relative_url }}" alt="Allsafe log message showing the secret field with its value redacted" loading="lazy"><figcaption>The process-scoped output confirms that the app wrote submitted data into a diagnostic channel.</figcaption></figure>
 
-I then entered a test secret in the application. The value appeared in a line tagged `ALLSAFE`, confirming that user-controlled sensitive input was written directly to the Android logging buffer.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/logging-logcat-result.webp' | relative_url }}" alt="Process-scoped logcat output showing the Allsafe test secret" loading="lazy"><figcaption>The submitted lab value was printed in clear text to logcat.</figcaption></figure>
-
-The important point is not that every ordinary application can read every other application's logs on a modern Android device. Access varies by Android version, device privileges, debugging state, preinstalled software, and collection tooling. The defect is that the secret reached a diagnostic channel at all. Logs may be captured during support sessions, forwarded to crash tooling, or exposed on a rooted or otherwise compromised device.
+Access to logs varies with Android version, device privileges, debugging and collection tools. The observation concerns the tested process and its diagnostic output.
 
 **Impact.** Credentials, tokens, personal information, or one-time values can outlive the UI interaction that produced them and become available to people or systems that were never intended to receive them.
 
@@ -111,22 +101,11 @@ The important point is not that every ordinary application can read every other 
 
 ## 2. Hardcoded credentials {#hardcoded-credentials}
 
-The next challenge presented an **Initiate Login Request** button and returned the message `Under development!`. A visible string is a reliable starting point in JADX, so I searched for that message and followed the result into the click handler.
+**Evidence.** The login button returned “Under development!” I searched for the message in JADX and followed it to the handler. I found a credential pair in the SOAP request data and a second pair embedded in a development URL in the packaged string resources. The same handler retrieved that resource while assembling a request.
 
-The surrounding data exposed a lab username/password pair:
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/request-builder.webp' | relative_url }}" alt="JADX excerpt showing the request builder reading the development string resource" loading="lazy"><figcaption>The request builder used configuration bundled inside the APK.</figcaption></figure>
 
-```text
-username: superadmin
-password: supersecurepassword
-```
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/hardcoded-soap-credentials.webp' | relative_url }}" alt="JADX data showing the embedded Allsafe lab username and password" loading="lazy"><figcaption>The first credential pair was recoverable directly from application data.</figcaption></figure>
-
-The same handler also loaded a resource named `dev_env`. Following that reference into `resources.arsc/res/values/strings.xml` revealed a second development credential embedded in a URL. I have redacted the full development value and host because publishing an active-looking endpoint adds no technical value; the relevant point is that the credential and request configuration were packaged in the client.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/hardcoded-dev-resource-flow.webp' | relative_url }}" alt="JADX code loading the dev_env string resource for an HTTP request" loading="lazy"><figcaption>The request builder retrieved its development endpoint from a packaged string resource.</figcaption></figure>
-
-Obfuscation would make the search slower, not solve the design problem. APK resources, DEX bytecode, native libraries, and runtime memory all live on a device the tester controls.
+Static inspection recovered both pieces of credential material. The assessment did not test whether either pair worked against a live service.
 
 **Impact.** A reusable credential can grant every APK recipient the same authority. If development and production environments share secrets, the compromise can cross environment boundaries.
 
@@ -134,17 +113,9 @@ Obfuscation would make the search slower, not solve the design problem. APK reso
 
 ## 3. Exposed Firebase Realtime Database {#firebase-exposure}
 
-I stayed in the resources because Firebase configuration is commonly packaged with the client. Searching `strings.xml` identified the Realtime Database URL. The project identifier and related configuration remain redacted in the public screenshot.
+**Evidence.** I stayed in the resources and found the Realtime Database configuration in the app's string resources. A request without an authenticated session returned a JSON response containing the challenge data. The configuration helped me locate the service. The response established the unauthenticated read.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/firebase-config-redacted.webp' | relative_url }}" alt="Redacted Allsafe Firebase configuration in JADX resources" loading="lazy"><figcaption>The database reference was discoverable in the APK; project-specific values are opaque-redacted.</figcaption></figure>
-
-For the lab, appending `/.json` and requesting the endpoint without an authenticated session returned the challenge data:
-
-```text
-https://<redacted-lab-project>.firebaseio.com/.json
-```
-
-Finding a Firebase URL in an APK is not itself a vulnerability. Mobile clients need configuration to reach their backend. The security failure was the unauthenticated read permitted by the database rules. Firebase's [Realtime Database REST documentation](https://firebase.google.com/docs/reference/rest/database) notes that an unauthenticated request succeeds only when the deployed rules allow it.
+The source records a read at the time of the lab. Write access and current deployment rules remain unverified.
 
 **Impact.** Permissive rules can expose an entire database tree and, where writes are also open, allow tampering or destructive changes.
 
@@ -152,20 +123,11 @@ Finding a Firebase URL in an APK is not itself a vulnerability. Mobile clients n
 
 ## 4. Insecure SharedPreferences {#shared-preferences}
 
-I entered the lab username and password twice and used the application's **Store Credentials** action. On the rooted emulator used for the exercise, I navigated into the application sandbox and inspected its preference files:
+**Evidence.** I entered credentials and used the Store Credentials action. With privileged access on the lab device, I inspected the app-private preference file. The XML held both values in readable strings.
 
-```bash
-cd /data/data/infosecadventures.allsafe/
-cd shared_prefs/
-ls
-cat user.xml
-```
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/preferences-evidence.webp' | relative_url }}" alt="SharedPreferences XML entries for username and password with their values redacted" loading="lazy"><figcaption>The credential fields were present in the app-private file after registration.</figcaption></figure>
 
-The `user.xml` file contained both values as clear-text strings.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/shared-preferences-user-xml.webp' | relative_url }}" alt="Allsafe user.xml SharedPreferences file containing lab username and password values" loading="lazy"><figcaption>The lab credentials were persisted as readable XML values in the app's private data directory.</figcaption></figure>
-
-The application sandbox still provides meaningful protection against ordinary apps on a stock device. The weakness is storing a password that the app did not need to retain, then assuming the sandbox makes the value permanently secret. Backups, debugging, malware with elevated access, device compromise, or a second flaw in the same app can expose it.
+The Android sandbox constrains ordinary apps on a stock device. This test assumed enough local privilege to read the sandbox and demonstrated the consequence of persisting reusable secrets there. It does not establish access from a separate unprivileged app.
 
 **Impact.** Recovering a reusable password may compromise more than the local session, especially where users reuse credentials.
 
@@ -173,16 +135,7 @@ The application sandbox still provides meaningful protection against ordinary ap
 
 ## 5. SQL injection {#sql-injection}
 
-The login form accepted a username and password. Rather than reverse engineer first, I tested whether the username was concatenated into a SQL statement. I supplied a tautology followed by a comment marker and used an arbitrary password:
-
-```text
-Username: a' or 1=1 --
-Password: asd
-```
-
-The quote closed the original string, `OR 1=1` made the predicate true, and `--` commented out the rest of the intended comparison. The application returned multiple lab records, confirming that the payload changed query structure rather than being treated as data.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/sql-injection-returned-records.webp' | relative_url }}" alt="Allsafe SQL injection result displaying returned lab user records" loading="lazy"><figcaption>The tautology bypass returned the challenge's test records.</figcaption></figure>
+**Evidence.** I tested the login form before decompiling. The comparison showed that the input could change the structure of the SQL predicate instead of being bound as data. The login returned several lab records without valid credentials. The screenshot shows the disclosure. Database writes and reach beyond the challenge remain unverified.
 
 **Impact.** In this challenge the immediate result was an authentication bypass and disclosure of lab records. In a real application, the consequence depends on database permissions and reachable queries, but can include unauthorized reads, writes, or deletion.
 
@@ -190,27 +143,11 @@ The quote closed the original string, `OR 1=1` made the predicate true, and `--`
 
 ## 6. Client-side PIN bypass {#pin-bypass}
 
-The PIN screen rejected a random value with `Incorrect PIN, try harder!`. I searched that exact failure string in JADX and followed it to `checkPin`. The method decoded a Base64 constant and compared the result directly with the entered value:
+**Evidence.** The PIN screen rejected an arbitrary value. I found the failure message in JADX and traced it to a comparison against a Base64-encoded constant. Decoding the constant gave me the four-digit PIN, which the application accepted.
 
-```java
-private final boolean checkPin(String pin) {
-    byte[] decoded = Base64.decode("NDg2Mw==", 0);
-    return Intrinsics.areEqual(pin, new String(decoded, Charsets.UTF_8));
-}
-```
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/pin-evidence.webp' | relative_url }}" alt="Allsafe PIN screen success message reading Access granted" loading="lazy"><figcaption>The static recovery was sufficient to satisfy the app&#x27;s local PIN check.</figcaption></figure>
 
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/pin-check-base64-comparison.webp' | relative_url }}" alt="Decompiled Allsafe checkPin method comparing input with a Base64-decoded constant" loading="lazy"><figcaption>The authorization decision and its secret were both present in the client.</figcaption></figure>
-
-Decoding `NDg2Mw==` gives `4863`. Entering `4863` satisfied the PIN check and triggered the success message.
-
-```bash
-printf 'NDg2Mw==' | base64 --decode
-# 4863
-```
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/pin-bypass-success.webp' | relative_url }}" alt="Allsafe message confirming access after recovering the client-side PIN" loading="lazy"><figcaption>Static recovery of the encoded constant was enough to satisfy the PIN gate.</figcaption></figure>
-
-The challenge also suggested brute force or overriding the method with Frida. I did not need either path: static inspection recovered the value directly, so I am not presenting those alternatives as tested results.
+The challenge also suggested guessing or changing the runtime decision. The observed run used static recovery.
 
 **Impact.** Any user who can obtain the APK can recover or modify a client-only PIN check. Base64 changes representation; it provides no secrecy.
 
@@ -218,31 +155,11 @@ The challenge also suggested brute force or overriding the method with Frida. I 
 
 ## 7. RootBeer detection bypass {#root-detection}
 
-The root-detection challenge blocked progress on the rooted test device. Searching the failure message led to a call to `com.scottyab.rootbeer.RootBeer.isRooted()`. The library combined checks for root-management apps, dangerous binaries and properties, writable paths, test keys, `su`, native indicators, and Magisk.
+**Evidence.** The challenge blocked progress on the rooted test device. I traced the failure message to RootBeer's Boolean result. The library combined checks for root management apps, binaries, system properties, writable paths, test keys, native indicators and Magisk. Frida let me alter the result in the running lab process. The app then took the success branch for a device it considered unrooted.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/rootbeer-gate-decompiled.webp' | relative_url }}" alt="Decompiled Allsafe root-detection branch calling RootBeer isRooted" loading="lazy"><figcaption>The challenge reduced many environmental checks to one client-side Boolean decision.</figcaption></figure>
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/root-evidence.webp' | relative_url }}" alt="Allsafe reports that root is not detected after runtime instrumentation" loading="lazy"><figcaption>The app changed its decision on the same controlled lab device.</figcaption></figure>
 
-Because the caller trusted that single return value, I hooked it with Frida:
-
-```javascript
-Java.perform(function () {
-  var RootBeer = Java.use("com.scottyab.rootbeer.RootBeer");
-
-  RootBeer.isRooted.implementation = function () {
-    return false;
-  };
-});
-```
-
-I launched the app with the local script attached:
-
-```bash
-frida -U -l hook.js -f infosecadventures.allsafe
-```
-
-The next check reached the non-rooted success path.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/rootbeer-bypass-success.webp' | relative_url }}" alt="Allsafe root-detection challenge showing root was not detected after the Frida hook" loading="lazy"><figcaption>Replacing the runtime method implementation changed the application's security decision.</figcaption></figure>
+The result concerns the caller's reliance on one local signal.
 
 **Impact.** Root detection can raise the cost of analysis and inform risk decisions, but a tester who controls the process can patch call sites, hook library methods, or alter the environment. Treating the result as proof that the device is trustworthy creates a bypassable authorization gate.
 
@@ -250,31 +167,11 @@ The next check reached the non-rooted success path.
 
 ## 8. `FLAG_SECURE` bypass {#flag-secure}
 
-Android's `FLAG_SECURE` asks the platform to keep a window out of screenshots and non-secure displays. The Allsafe screen deliberately invited me to bypass that behavior as a Frida exercise and explicitly stated that the exercise was not a standalone vulnerability.
+**Evidence.** Android's FLAG_SECURE asks the platform to keep a window out of screenshots and non-secure displays. Allsafe framed this as an instrumentation exercise. I used the screenshot-protection project by **@eiliyakeshtkar0** from Frida CodeShare. The hook intercepted calls applying the window flags. The logged interception and the captured challenge screen establish the runtime result in this process.
 
-I used the public **screenshot-protection** CodeShare project by [`@eiliyakeshtkar0`](https://codeshare.frida.re/@eiliyakeshtkar0/screenshot-protection/) as the source for the hook. It intercepted `Window.setFlags`, cleared bit `0x2000` from both arguments, and passed the modified values back to `setFlags`:
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/screen-evidence.webp' | relative_url }}" alt="Allsafe protected challenge screen with the secret line masked" loading="lazy"><figcaption>The protected screen became capturable in the instrumented environment.</figcaption></figure>
 
-```javascript
-Java.perform(function () {
-  var Window = Java.use("android.view.Window");
-
-  Window.setFlags.implementation = function (flags, mask) {
-    var FLAG_SECURE = 0x2000;
-    flags = flags & ~FLAG_SECURE;
-    mask = mask & ~FLAG_SECURE;
-    console.log("Bypassed FLAG_SECURE");
-    return this.setFlags(flags, mask);
-  };
-});
-```
-
-The terminal output confirmed that the hook intercepted the calls after the application started.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/flag-secure-frida-output.webp' | relative_url }}" alt="Frida output reporting that FLAG_SECURE was bypassed in Allsafe" loading="lazy"><figcaption>The runtime hook observed and modified calls that applied screenshot protection.</figcaption></figure>
-
-The resulting screenshot captured the protected challenge screen.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/flag-secure-captured-screen.webp' | relative_url }}" alt="Allsafe secure-window challenge visible in a screenshot after instrumentation" loading="lazy"><figcaption>The protected lab screen became capturable after the flag was removed.</figcaption></figure>
+The challenge explicitly scoped this as practice with a controlled process.
 
 **Impact.** The platform flag is useful privacy hardening against casual screenshots and screen sharing, but it does not protect data from a user who controls a rooted or instrumented process.
 
@@ -282,30 +179,11 @@ The resulting screenshot captured the protected challenge screen.
 
 ## 9. Exported broadcast receiver {#broadcast-receiver}
 
-The note challenge crossed an Android component boundary, so I began with `AndroidManifest.xml`. `NoteReceiver` was explicitly exported and registered for `infosecadventures.allsafe.action.PROCESS_NOTE`.
+**Evidence.** I examined the manifest and found that the note receiver was exported. Static inspection showed that external input could influence both a network destination and a notification. The captured notification contained the text I supplied through a lab broadcast.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/exported-receiver-manifest.webp' | relative_url }}" alt="Android manifest declaring the Allsafe NoteReceiver as exported" loading="lazy"><figcaption>The manifest allowed applications outside Allsafe to invoke the receiver.</figcaption></figure>
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/receiver-evidence.webp' | relative_url }}" alt="Android notification from Allsafe containing the tester&#x27;s benign text" loading="lazy"><figcaption>The notification confirms that externally supplied input reached a user-visible action.</figcaption></figure>
 
-The receiver read three string extras: `server`, `note`, and `notification_message`. It used the first two to build an HTTP URL and placed the third into a notification. No caller authorization or strict destination allowlist was visible in that flow.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/exported-receiver-data-flow.webp' | relative_url }}" alt="Decompiled NoteReceiver using intent extras in an HTTP URL and notification" loading="lazy"><figcaption>Externally supplied extras reached both a network destination and a user-visible notification.</figcaption></figure>
-
-I invoked the component directly with ADB:
-
-```bash
-adb shell am broadcast \
-  -a "infosecadventures.allsafe.action.PROCESS_NOTE" \
-  --es server '192.168.1.10' \
-  --es note 'Hello,World' \
-  --es notification_message 'Compromised' \
-  -n infosecadventures.allsafe/.challenges.NoteReceiver
-```
-
-The application displayed a notification containing my supplied text, demonstrating that the external broadcast controlled the receiver's inputs.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/exported-receiver-notification.webp' | relative_url }}" alt="Allsafe notification displaying attacker-supplied Compromised text" loading="lazy"><figcaption>The explicit broadcast produced a notification with caller-controlled content.</figcaption></figure>
-
-The network path also deserves attention: allowing an external caller to choose `server` can turn the application into a confused deputy that makes requests using its own network permissions and execution context. My test confirmed control over the three extras and the resulting notification; it did not establish access to an otherwise unreachable production service.
+The code path also used a supplied destination for the note request. The runtime evidence here is the notification. The report does not include a matching network capture, so onward delivery and access to protected network destinations remain unverified.
 
 **Impact.** Depending on the receiver's privileges and reachable network, abuse could create misleading notifications, disclose note content to an attacker-selected host, or trigger unintended application behavior.
 
@@ -313,31 +191,19 @@ The network path also deserves attention: allowing an external caller to choose 
 
 ## 10. WebView XSS and local file access {#webview}
 
-The WebView challenge had two objectives: execute JavaScript and load a local file. I treated them separately because they expose different capabilities, even though their combination is what makes an unsafe WebView especially dangerous.
+I treated the two objectives separately so I could identify which capability each observation exercised.
 
 ### JavaScript execution
 
-I entered a simple script payload:
+**Evidence.** The WebView processed untrusted input as active content and displayed my JavaScript alert. That establishes script execution in this challenge view. The assessment did not exercise native bridges or access another origin.
 
-```html
-<script>alert("You Have Been Hacked")</script>
-```
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/webview-alert.webp' | relative_url }}" alt="JavaScript alert dialog displayed inside the Allsafe WebView" loading="lazy"><figcaption>The alert is the direct evidence of script evaluation. The input area is outside this crop.</figcaption></figure>
 
-The WebView rendered the string as active content and displayed the JavaScript alert.
+### Local file access
 
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/webview-xss-alert.webp' | relative_url }}" alt="Allsafe WebView displaying a JavaScript alert from the injected payload" loading="lazy"><figcaption>Untrusted input reached an execution-capable WebView context.</figcaption></figure>
+**Evidence.** In a separate test, the view accepted a local file URL and displayed the device's hosts file. The result demonstrates local loading for that readable file. Other files, origins and configurations were outside the test.
 
-### `file://` access
-
-For the second task, I entered a local file URL:
-
-```text
-file:///etc/hosts
-```
-
-The contents of the device's hosts file appeared inside the WebView.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/webview-file-access-hosts.webp' | relative_url }}" alt="Allsafe WebView rendering the device hosts file through a file URL" loading="lazy"><figcaption>The WebView accepted the file scheme and rendered local file content.</figcaption></figure>
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/webview-file.webp' | relative_url }}" alt="Allsafe WebView output showing localhost entries from a local file" loading="lazy"><figcaption>The output shows the local file was rendered. The input area is outside this crop.</figcaption></figure>
 
 **Impact.** Script execution can alter rendered content, steal data available to the page, or interact with exposed native bridges. Broad file access can disclose files readable by the app. The actual reach depends on WebView settings, Android version, content origin, and any JavaScript interfaces.
 
@@ -345,21 +211,9 @@ The contents of the device's hosts file appeared inside the WebView.
 
 ## 11. Certificate pinning bypass {#certificate-pinning}
 
-The pinning challenge required the HTTPS request to become visible to an intercepting proxy. I used the public **Universal Android SSL Pinning Bypass with Frida** project by [`@pcipolloni`](https://codeshare.frida.re/@pcipolloni/universal-android-ssl-pinning-bypass-with-frida/).
+**Evidence.** I used the Universal Android SSL Pinning Bypass project by **@pcipolloni** from Frida CodeShare to instrument the lab process. The subsequent challenge request became visible in the proxy. The capture records one HTTPS request in my controlled setup. It does not identify every pinning call site or establish the behavior of other clients.
 
-A CodeShare invocation for this package is:
-
-```bash
-frida -U \
-  --codeshare pcipolloni/universal-android-ssl-pinning-bypass-with-frida \
-  -f infosecadventures.allsafe
-```
-
-After attaching the hook and sending the challenge request, the proxy captured an HTTPS request to the lab's `httpbin.org` target.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/certificate-pinning-proxy-intercept.webp' | relative_url }}" alt="Intercepting proxy showing the Allsafe HTTPS request after the pinning bypass" loading="lazy"><figcaption>The proxy captured the request after I applied the runtime pinning bypass.</figcaption></figure>
-
-This result does not mean certificate pinning is useless. Pinning can protect against a compromised or mistakenly trusted CA and can raise the cost of interception. It does mean that pinning code inside an attacker-controlled client is bypassable through hooking or patching. OWASP's [pinning guidance](https://mas.owasp.org/MASTG/knowledge/android/MASVS-NETWORK/MASTG-KNOW-0015/) likewise treats it as hardening rather than an unbreakable boundary.
+Pinning can raise the cost of interception and help mitigate a mistakenly trusted or compromised CA. OWASP describes its deployment and maintenance considerations in its [Android pinning guidance](https://mas.owasp.org/MASTG/knowledge/android/MASVS-NETWORK/MASTG-KNOW-0015/).
 
 **Impact.** On a controlled device, bypassing pin validation lets a tester observe and potentially modify requests that the app expected to protect from interception. The server must still reject unauthorized or tampered operations on their own merits.
 
@@ -367,23 +221,13 @@ This result does not mean certificate pinning is useless. Pinning can protect ag
 
 ## 12. Weak cryptography and runtime instrumentation {#weak-cryptography}
 
-The final challenge asked me to observe cryptographic operations rather than only reading decompiled code. I used the public **Intercept Android APK Crypto Operations** CodeShare project by [`@fadeevab`](https://codeshare.frida.re/@fadeevab/intercept-android-apk-crypto-operations/), which hooks Java cryptography APIs and prints operation details.
+**Evidence.** I used Intercept Android APK Crypto Operations by **@fadeevab** from Frida CodeShare to observe Java cryptography calls. The output included raw key material and identified the transformation as AES/CBC/PKCS5Padding.
 
-The corresponding CodeShare invocation is:
+<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/cipher-evidence.webp' | relative_url }}" alt="Frida output showing the cipher transformation with the key omitted" loading="lazy"><figcaption>The runtime trace identified the transformation selected in the tested process.</figcaption></figure>
 
-```bash
-frida -U \
-  --codeshare fadeevab/intercept-android-apk-crypto-operations \
-  -f infosecadventures.allsafe
-```
+The capture shows exposure at the cryptographic API boundary. It leaves key reuse across installations, IV generation and any separate authentication mechanism unresolved. CBC requires a separate integrity design when callers need to detect modification.
 
-The Frida output exposed the key material and the `AES/CBC/PKCS5Padding` transformation while the application was running.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/allsafe-android/crypto-frida-key-cipher.webp' | relative_url }}" alt="Frida crypto hook output showing Allsafe key material and AES CBC PKCS5Padding metadata" loading="lazy"><figcaption>Runtime instrumentation observed the application's key material and cipher configuration.</figcaption></figure>
-
-This evidence shows runtime exposure; it does not prove that AES itself was broken. Cryptography must eventually process plaintext and key handles somewhere. The security question is whether a reusable raw key is hardcoded or exportable, whether IVs are generated safely, whether integrity is authenticated, and whether compromise of one device exposes other users or environments.
-
-The observed CBC transformation also needs an independent integrity mechanism to detect modification. Where protocol compatibility permits, an authenticated-encryption mode such as AES-GCM is easier to use safely.
+For a smaller example of checking decompiled logic against a running app, see [Frida 0x1]({{ '/writeups/frida-android/' | relative_url }}). [Vault Raider]({{ '/ctf/#vault-raider' | relative_url }}) adds a Java/native example.
 
 **Impact.** An analyst controlling the application process can inspect parameters and data around cryptographic API calls. If the same raw key is embedded across installations, recovering it from one client may compromise every ciphertext protected by that key.
 
@@ -391,9 +235,9 @@ The observed CBC transformation also needs an independent integrity mechanism to
 
 ## Conclusion {#conclusion}
 
-The strongest pattern across Allsafe was not one API or one payload. It was the repeated assumption that code executing on the user's device could keep a secret or make an unchangeable trust decision.
+Across Allsafe, credentials, local storage and runtime checks repeatedly placed sensitive decisions inside the client process.
 
-Static analysis recovered values from code and resources. Local inspection exposed retained credentials. A SQL payload changed query logic. Frida replaced root and window-flag decisions at runtime. An exported receiver accepted instructions from outside the app. A WebView turned input into script and local-file access. Pinning and cryptography both became observable once the process was instrumented.
+My evidence ranged from a resource or preference artifact to observable runtime behavior. I used the difference to keep the conclusions scoped, especially for Firebase writes, receiver network delivery, and cryptographic key reuse.
 
 The defensive lesson is equally consistent:
 
@@ -401,7 +245,7 @@ The defensive lesson is equally consistent:
 - Store less sensitive data, for less time, and never persist reusable passwords without a compelling design requirement.
 - Treat Android components and WebViews as trust boundaries with explicit allowlists and least privilege.
 - Use platform cryptography and key storage correctly, while assuming the client process can still be inspected.
-- Use root detection, pinning, obfuscation, and screenshot restrictions as layered hardening—not as replacements for server-side security.
+- Use root detection, pinning, obfuscation, and screenshot restrictions as layered hardening backed by server-side security.
 
 ### Future testing {#future-testing}
 

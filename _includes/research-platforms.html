@@ -1,0 +1,10 @@
+{%- capture platform_names -%}
+  {%- for article in site.posts -%}
+    {%- if article.platforms -%}
+      {{- article.platforms | join: "|" -}}|
+    {%- else -%}
+      {{- article.platform -}}|
+    {%- endif -%}
+  {%- endfor -%}
+{%- endcapture -%}
+{%- assign platforms = platform_names | split: "|" | uniq | sort -%}

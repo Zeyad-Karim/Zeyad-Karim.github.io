@@ -1,4 +1,5 @@
 ---
+published: false
 layout: post
 title: "FortiClient Android Lab: Recovering Credential Material from AES-CBC"
 date: 2026-08-28
