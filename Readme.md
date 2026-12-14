@@ -2,7 +2,7 @@
 
 Personal cybersecurity portfolio and Jekyll/GitHub Pages research notebook for [Zeyad Karim](https://github.com/Zeyad-Karim).
 
-The site documents hands-on work in intentionally vulnerable machines, security academy labs, Android testing, reverse engineering, and Active Directory. It is designed to keep the reasoning, commands, and evidence together in readable web-native articles.
+The site documents hands-on work in intentionally vulnerable machines, security academy labs, Android testing, reverse engineering, and Active Directory. The articles bring investigation reasoning, observed outcomes, and reviewed evidence together.
 
 ## Local development
 
@@ -24,6 +24,7 @@ _includes/               Shared head, header, navigation, and footer
 _sass/main.scss          Site design system and responsive layout
 assets/writeups/<slug>/  Extracted and optimized evidence images
 assets/js/writeups.js    Client-side research library filters
+ctf.md                   Competition writing and links to Medium originals
 source-pdfs/             Local source material, ignored by Git
 ```
 

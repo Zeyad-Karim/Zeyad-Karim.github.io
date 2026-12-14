@@ -1,18 +1,18 @@
 ---
 published: false
 layout: post
-title: "Kioptrix Level 1: Two Paths from Apache to Root"
+title: "Kioptrix Level 1: Two Paths to Root via Apache and Samba"
 date: 2025-09-22
 platform: "VulnHub"
 difficulty: "Easy"
 category: "VulnHub"
-featured: true
+featured: false
 description: "A dual-path compromise of an intentionally vulnerable Red Hat VM through legacy mod_ssl and Samba services."
-reading_time: "8 min"
+reading_time: "4 min"
 tags: [linux, apache, mod-ssl, samba, privilege-escalation]
-techniques: [service enumeration, exploit chaining, local payload hosting]
+techniques: [service enumeration, version correlation, privilege verification, failure diagnosis]
 tools: [Nmap, SearchSploit, Metasploit, arp-scan]
-disclaimer: "Performed against Kioptrix Level 1, an intentionally vulnerable VulnHub training machine. The IP addresses and credentials shown are lab data."
+disclaimer: "These observations come from an authorized training environment."
 toc_items:
   - {id: "scope-and-discovery", label: "Scope and discovery"}
   - {id: "apache-path", label: "Apache / OpenFuck"}
@@ -20,87 +20,74 @@ toc_items:
   - {id: "takeaways", label: "Takeaways"}
 ---
 
-<div class="info-box">
-<table>
-<tr><td>Target</td><td>Kioptrix Level 1</td></tr>
-<tr><td>OS</td><td>Red Hat Linux / 2.4.x kernel</td></tr>
-<tr><td>Lab IP</td><td><code>10.0.2.5</code></td></tr>
-<tr><td>Objective</td><td>Obtain root through an exposed service</td></tr>
-</table>
-</div>
+I followed two routes to root on Kioptrix Level 1. The HTTPS route first gave me a shell as Apache’s service account and stopped at a failed dependency download. The Samba route opened its own shell, where my first identity check returned `root`.
 
 ## Scope and discovery {#scope-and-discovery}
 
-Kioptrix Level 1 is a deliberately old Linux target. The useful lesson is not simply that a legacy exploit works; it is that a broad, version-aware enumeration pass exposes more than one viable attack path.
+I started with ARP Scan on the private VM network to see which hosts answered on `eth0`. It received four replies even though it could not open the local files it uses to look up MAC vendors.
 
-I identified the target on the local lab network with either of these discovery methods:
+<figure class="evidence" id="figure-arp-scan">
+  <img src="{{ '/assets/writeups/kioptrix-level-1/arp-scan.png' | relative_url }}" alt="ARP Scan output shows four replies on eth0 and two vendor lookup warnings." width="1374" height="436" loading="lazy">
+  <figcaption>ARP Scan received four replies, including one from 10.0.2.5. <a href="{{ '/assets/writeups/kioptrix-level-1/arp-scan.png' | relative_url }}">Open full-size ARP Scan PNG</a></figcaption>
+</figure>
 
-```bash
-sudo arp-scan -l
-sudo netdiscover -i eth0 -r 10.0.2.0/24
-```
+I checked the `10.0.2.0/24` subnet again with Netdiscover. It returned the same four addresses. I recognized the first three from my VM setup and selected `10.0.2.5`, the remaining address, for the service scan.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/kioptrix-level-1/arp-scan.webp' | relative_url }}" alt="arp-scan discovering the Kioptrix lab host" loading="lazy"><figcaption>Local discovery identified the vulnerable VM at 10.0.2.5.</figcaption></figure>
+<figure class="evidence" id="figure-netdiscover">
+  <img src="{{ '/assets/writeups/kioptrix-level-1/netdiscover.png' | relative_url }}" alt="Netdiscover’s Unique Hosts view lists the same four responders, including 10.0.2.5." width="1181" height="316" loading="lazy">
+  <figcaption>Netdiscover confirmed the same four addresses on the lab subnet. <a href="{{ '/assets/writeups/kioptrix-level-1/netdiscover.png' | relative_url }}">Open full-size Netdiscover PNG</a></figcaption>
+</figure>
 
-The service scan established the initial attack surface:
+Nmap found six open TCP ports on `10.0.2.5`. I used the banners and protocol details to decide what to look at next.
 
-```bash
-sudo nmap -T4 -A 10.0.2.5
-```
+<figure class="evidence" id="figure-service-inventory">
+  <img src="{{ '/assets/writeups/kioptrix-level-1/service-inventory.png' | relative_url }}" alt="Nmap report for 10.0.2.5 shows six open TCP ports, service banners, and an OS fingerprint." width="1069" height="962" loading="lazy">
+  <figcaption>Nmap recorded six open TCP ports, an Apache banner, and a separate Linux kernel estimate. <a href="{{ '/assets/writeups/kioptrix-level-1/service-inventory.png' | relative_url }}">Open full-size Nmap inventory PNG</a></figcaption>
+</figure>
 
-| Port | Service | Version observed |
-| --- | --- | --- |
-| 22 | SSH | OpenSSH 2.9p2, protocol 1.99 |
-| 80 | HTTP | Apache 1.3.20, mod_ssl 2.8.4, OpenSSL 0.9.6b |
-| 111 | RPC | rpcbind |
-| 139 | NetBIOS/SMB | Samba 2.2.1a |
-| 443 | HTTPS | Apache 1.3.20 |
+| Port and service | Evidence from the run |
+| --- | --- |
+| 22 SSH | OpenSSH 2.9p2, protocol 1.99. The scanner also reported SSHv1 support. |
+| 80 HTTP and 443 HTTPS | Apache httpd 1.3.20 on Red Hat Linux. The banner also reported the mod_ssl 2.8.4 module and the OpenSSL 0.9.6b library. |
+| 111 RPC | rpcbind version 2. |
+| 139 NetBIOS/SMB | Samba smbd in workgroup `MYGROUP`. |
+| 32768 RPC status | RPC status service, version 1. |
 
-<figure class="evidence"><img src="{{ '/assets/writeups/kioptrix-level-1/nmap-services.webp' | relative_url }}" alt="Nmap output listing Kioptrix services" loading="lazy"><figcaption>Version detection made the obsolete Apache and Samba services the highest-value leads.</figcaption></figure>
+Nmap separately estimated a Linux 2.4.x kernel, with a fingerprint range of 2.4.9–2.4.18. The exact kernel release was unverified. The `1.3.20` in the web banner was the Apache httpd release.
 
-<div class="callout finding"><span class="callout-label">finding</span><p>SSH was left aside because the source material did not include valid credentials. The exposed HTTP/TLS and SMB services provided unauthenticated paths instead.</p></div>
+I looked up the SSH version first. The route I considered required authentication, and I had no working SSH credential. I set that branch aside and moved on to the web service. RPC stayed at the inventory stage.
 
 ## Apache / OpenFuck {#apache-path}
 
-The Apache banner matched a known mod_ssl vulnerability. I searched the local exploit index rather than guessing from the product name:
+I used SearchSploit to look up the Apache web banner. The search returned several possibilities, so I focused on the entries for mod_ssl because the HTTPS banner showed that module in use and the scan reported SSLv2 support. The catalog gave me a candidate to test. The version match alone did not establish that it would work.
 
-```bash
-searchsploit apache 1.3.20
-```
+<figure class="evidence" id="figure-apache-search">
+  <img src="{{ '/assets/writeups/kioptrix-level-1/apache-search.png' | relative_url }}" alt="SearchSploit results for the Apache banner include several entries for the legacy mod_ssl stack." width="2536" height="736" loading="lazy">
+  <figcaption>The SearchSploit results include mod_ssl entries alongside matches for other Apache-related software. <a href="{{ '/assets/writeups/kioptrix-level-1/apache-search.png' | relative_url }}">Open full-size SearchSploit results PNG</a></figcaption>
+</figure>
 
-The matching OpenFuckV2 exploit was compiled and launched using the target profile and lab IP:
+I built the OpenFuckV2 test locally. Its startup banner confirmed that the executable launched and credited SPABAM and the earlier OpenSSL tooling it built on. The first run negotiated SSL with the lab service and opened a shell. I checked the process identity immediately. `whoami` returned `apache` and `pwd` returned `/tmp`. I had reached the web-service account.
 
-```bash
-./z 0x6b 10.0.2.5 -c 10
-```
+<figure class="evidence" id="figure-apache-identity">
+  <img src="{{ '/assets/writeups/kioptrix-level-1/apache-identity.png' | relative_url }}" alt="The first web shell returns apache for whoami and /tmp for pwd." width="227" height="158" loading="lazy">
+  <figcaption>The first shell reported apache as its user and /tmp as its working directory. <a href="{{ '/assets/writeups/kioptrix-level-1/apache-identity.png' | relative_url }}">Open full-size Apache identity PNG</a></figcaption>
+</figure>
 
-<figure class="evidence"><img src="{{ '/assets/writeups/kioptrix-level-1/openfuck-usage.webp' | relative_url }}" alt="OpenFuck exploit usage screen" loading="lazy"><figcaption>The exploit accepted the Apache target profile and returned a shell.</figcaption></figure>
+The first run also tried to download a source file for its local privilege-escalation stage. I went back through the error lines to see where it had stopped. The log said it connected to the external server on port 443, then printed `Unable to establish SSL connection.` The compiler subsequently reported that the source file was missing and that it had no input files. The file never arrived on that attempt. The transcript establishes a failed SSL negotiation with that server and leaves the cause of the failure open.
 
-The first shell was an **Apache** shell, not root. That distinction matters: the exploit delivered code execution, but the privilege boundary was still intact.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/kioptrix-level-1/apache-shell.webp' | relative_url }}" alt="Initial Apache shell on Kioptrix" loading="lazy"><figcaption>Initial access landed in the web-service account.</figcaption></figure>
-
-The exploit then attempted to fetch `ptrace-kmod.c`. Because the isolated VM could not reach the internet, that dependency was not available:
-
-<figure class="evidence"><img src="{{ '/assets/writeups/kioptrix-level-1/ptrace-download-error.webp' | relative_url }}" alt="OpenFuck failing to download ptrace-kmod.c" loading="lazy"><figcaption>Network isolation interrupted the exploit's dependency download.</figcaption></figure>
-
-To keep the lab isolated, I downloaded the source on the Kali VM, served it locally with Apache, changed the exploit source to use the local URL, recompiled, and ran the same target command again. The second run completed the local kernel-exploit stage and returned a root shell.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/kioptrix-level-1/openfuck-root.webp' | relative_url }}" alt="Root shell after the OpenFuck path" loading="lazy"><figcaption>Root access after supplying the dependency from the local lab network.</figcaption></figure>
-
-<div class="callout root"><span class="callout-label">root</span><p>The Apache path demonstrates a practical exploit-chain detail: remote code execution and privilege escalation may fail for environmental reasons even when the vulnerability is real.</p></div>
+I made the missing dependency available from my Kali VM inside the lab and repeated the test. This time the download returned HTTP 200 and saved the complete file. When I checked the resulting shell, `id` returned UID and GID 0, and `whoami` returned `root`. That later transcript is the evidence for OS root on the Apache route.
 
 ## Samba trans2open {#samba-path}
 
-The same scan exposed SMB on port 139. I first confirmed the version with the Metasploit auxiliary scanner, identifying **Samba 2.2.1a**, then searched for a version-specific module.
+The initial scan identified Samba on port 139 without giving me a precise Samba version. I ran Metasploit’s SMB version probe to narrow that down before choosing a test. The probe could not identify the host more precisely, but it returned the string `Unix (Samba 2.2.1a)`. That gave me a version to investigate.
 
-The Rapid7 `linux/samba/trans2open` module provided a second path to root. In the source run, the module returned a root shell directly:
+<figure class="evidence" id="figure-samba-version">
+  <img src="{{ '/assets/writeups/kioptrix-level-1/samba-version.png' | relative_url }}" alt="The Metasploit SMB version probe reports Unix and Samba 2.2.1a at 10.0.2.5 on port 139." width="1543" height="585" loading="lazy">
+  <figcaption>The SMB probe returned the Samba 2.2.1a version string without identifying the host more precisely. <a href="{{ '/assets/writeups/kioptrix-level-1/samba-version.png' | relative_url }}">Open full-size Samba version probe PNG</a></figcaption>
+</figure>
 
-<figure class="evidence"><img src="{{ '/assets/writeups/kioptrix-level-1/samba-root.webp' | relative_url }}" alt="Samba trans2open returning a root shell" loading="lazy"><figcaption>The trans2open path reached root without relying on the Apache foothold.</figcaption></figure>
+I tested the Samba trans2open issue in a separate run against the SMB service. The tool reported several new command-shell sessions. In the shell I checked, `pwd` showed `/tmp` and `whoami` returned `root`. The identity check establishes that this shell already had OS root. The transcript shows no intervening local elevation, and this route did not depend on the Apache foothold.
 
 ## Takeaways {#takeaways}
 
-- Version enumeration is only useful when it changes the next decision. Here, it narrowed both Apache and Samba to known exploit families.
-- The Apache path separated initial access from privilege escalation and exposed a dependency failure caused by network isolation.
-- Keeping payloads and dependencies on the local lab network preserved the test boundary while making the exploit reproducible.
-- A second exposed service can be the cleaner path. SMB was independently exploitable, so the first foothold was not required.
+Both routes reached OS root, but the intermediate identity check changed how I read the Apache result. A working HTTPS shell had given me access as `apache`, and the failed download stopped the separate local step. I confirmed UID 0 only on the later run. The Samba shell reported `root` on its first identity check. For a defensive review, I’d treat the obsolete web/TLS and SMB components as separate exposure points and check what privileges each service can hand to a new process.

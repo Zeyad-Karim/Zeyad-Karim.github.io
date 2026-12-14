@@ -7,11 +7,11 @@ platform: "Android Security Lab"
 difficulty: "Medium"
 category: "Reverse Engineering"
 description: "An authorized reverse-engineering exercise tracing a stored value from the APK's profile data into a hardcoded AES-CBC implementation."
-reading_time: "6 min"
+reading_time: "4 min"
 tags: [android, reverse-engineering, jadx, aes, aes-cbc, credential-storage]
 techniques: [APK inspection, static tracing, cryptographic analysis]
-tools: [JADX, IDA Pro, ADB, Python]
-disclaimer: "This is an authorized FortiClient training/research exercise performed on an emulator. The recovered username and password are lab credentials created for the exercise, not production Fortinet credentials."
+tools: [JADX, MuMu Player, Android shell, Python, ChatGPT]
+disclaimer: "These observations come from an authorized training environment."
 toc_items:
   - id: "lab-setup"
     label: "Lab setup"
@@ -23,59 +23,70 @@ toc_items:
     label: "Takeaways"
 ---
 
-<div class="info-box"><table><tr><td>Application</td><td>FortiClient Android APK</td></tr><tr><td>Objective</td><td>View the lab credentials as plaintext</td></tr><tr><td>Runtime</td><td>MuMu Player / test VPN profile</td></tr><tr><td>Scope</td><td>Authorized training environment only</td></tr></table></div>
+I wanted to find out whether I could recover a password I entered into the FortiClient Android training sample. I started with the profile setup and the app’s local files, changed one test input, and followed the resulting storage change into the Java code.
 
 ## Lab setup {#lab-setup}
 
-The exercise began by creating a test VPN profile in FortiClient and observing the login dialog. The APK was then loaded into JADX for Java-level inspection, with SSH access from Kali available for supporting tools. IDA Pro was noted as an option if native code became relevant.
+I used MuMu Player for the Android lab and opened the APK separately in JADX. I had Kali available over SSH for supporting tools and IDA Pro as an option for native code. The storage path I followed was visible in the decompiled Java.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/forticlient-reverse-engineering/vpn-setup.webp' | relative_url }}" alt="FortiClient test VPN profile in the Android emulator" loading="lazy"><figcaption>The research target was a locally configured VPN profile inside the emulator.</figcaption></figure>
+I began in **Add VPN** to see what kinds of profiles the app supported. The setup screen offered SSL VPN and IPsec VPN. The saved profile I later examined was marked as SSL in its preferences.
 
-The assessment question was narrow: where does the application keep the credential material, and what transformation is applied before it is stored?
+<figure class="evidence" id="figure-vpn-profile">
+  <img src="{{ '/assets/writeups/forticlient-reverse-engineering/vpn-profile.png' | relative_url }}" alt="FortiClient’s Add VPN screen offers SSL VPN and IPsec VPN, with IPsec selected on screen." width="1916" height="828" loading="lazy">
+  <figcaption>The Add VPN screen offers both SSL VPN and IPsec VPN. IPsec is selected in this setup capture. <a href="{{ '/assets/writeups/forticlient-reverse-engineering/vpn-profile.png' | relative_url }}">Open full-size VPN setup PNG</a></figcaption>
+</figure>
+
+I selected **Connect** on the saved profile and got a prompt for a username and password. That gave me the input to vary when checking what the app saved. The prompt shows a connection attempt beginning. My notes do not establish a successful VPN connection.
+
+<figure class="evidence" id="figure-vpn-login">
+  <img src="{{ '/assets/writeups/forticlient-reverse-engineering/vpn-login-prompt.png' | relative_url }}" alt="FortiClient displays a login dialog with empty username and password fields over the saved profile." width="1916" height="1034" loading="lazy">
+  <figcaption>Selecting Connect brought up the saved profile’s username and password prompt. <a href="{{ '/assets/writeups/forticlient-reverse-engineering/vpn-login-prompt.png' | relative_url }}">Open full-size VPN login prompt PNG</a></figcaption>
+</figure>
+
+Prior manifest inspection identifies the supplied APK as FortiClient **5.2.5.0103** (version code **502050103**). The screenshots do not establish which build was installed during the original run.
 
 ## Stored material {#stored-material}
 
-Searching the application's files revealed a profile XML containing the username and a value named `ssl.resu`. I changed the test password and compared the file again. The value changed with it, establishing that the field was derived from the password rather than being unrelated profile metadata.
+I started with local storage because I could already read FortiClient’s private app data from the Android shell in my test environment. The directory listing included `shared_prefs`, which gave me a place to look for saved profile settings. That access was part of my lab setup. The notes leave the exact shell privileges and device configuration unverified.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/forticlient-reverse-engineering/shared-preferences.webp' | relative_url }}" alt="FortiClient profile XML with stored credential material" loading="lazy"><figcaption>The profile file held a username and a changing password-derived value.</figcaption></figure>
+<figure class="evidence" id="figure-app-directory">
+  <img src="{{ '/assets/writeups/forticlient-reverse-engineering/app-data-directory.png' | relative_url }}" alt="An Android shell lists the FortiClient private data directory, including shared_prefs." width="1951" height="160" loading="lazy">
+  <figcaption>The app’s data directory contains a shared preferences folder alongside its configuration and runtime files. <a href="{{ '/assets/writeups/forticlient-reverse-engineering/app-data-directory.png' | relative_url }}">Open full-size app data listing PNG</a></figcaption>
+</figure>
 
-Static references to `ssl.resu` in JADX narrowed the path to a call resembling `cu.n(str)`. That made `cu.n` the next function to inspect.
+In the shared preferences, I found an XML file for the SSL profile. It showed the test username in readable text alongside a separate field, `ssl.resu`, containing a hexadecimal string. The field looked relevant, but its name and format were too little to tell me what it held.
+
+I changed the test password and read the same profile again. The visible profile details and username stayed the same. The value of `ssl.resu` changed and the new string was shorter.
+
+| What I compared | First capture | After the password change |
+| --- | --- | --- |
+| Visible SSL profile details and username | Original profile and readable test username | Same visible profile details and username |
+| `ssl.resu` | A hexadecimal string | A different, shorter hexadecimal string |
+
+This tied the stored field to the password change. The comparison left open how the app produced the value and whether I could reverse it, so I searched for the field name in JADX.
 
 ## Crypto trace {#crypto-trace}
 
-The decompiled function showed AES in CBC mode. The source notes identified the following lab values:
+JADX returned eight references across code and resources. The sixth result caught my eye because it passed a transformed string into the preference write. That was the point where I could start tracing what happened to the input before the app saved it.
 
-```python
-from Crypto.Cipher import AES
-from Crypto.Util.Padding import unpad
-import binascii
+<figure class="evidence" id="figure-preference-search">
+  <img src="{{ '/assets/writeups/forticlient-reverse-engineering/jadx-preference-search.png' | relative_url }}" alt="A JADX text search shows eight matches for the stored SSL preference, with the write operation highlighted." width="1644" height="908" loading="lazy">
+  <figcaption>JADX found eight references. The highlighted result is the one that writes the preference. <a href="{{ '/assets/writeups/forticlient-reverse-engineering/jadx-preference-search.png' | relative_url }}">Open full-size JADX search results PNG</a></figcaption>
+</figure>
 
-hex_cipher = "5DA6E529DCAFCE0AF985035AC5FF8015D255D4A5523A1AE64886C44AAB998B94"
-key = b"FoRtInEt!AnDrOiD"
-iv = bytes([
-    117, 122, 39, 67, 114, 124, 115, 44,
-    113, 116, 124, 123, 58, 89, 118, 94
-])
+I opened the full method to check the surrounding code. It confirmed that the helper transformed the string, wrote the result into the shared preference, and applied the edit. I then followed the transformation itself.
 
-cipher = AES.new(key, AES.MODE_CBC, iv)
-plain = unpad(cipher.decrypt(binascii.unhexlify(hex_cipher)), AES.block_size)
-print(plain.decode("utf-8"))
-```
+<figure class="evidence" id="figure-preference-write">
+  <img src="{{ '/assets/writeups/forticlient-reverse-engineering/jadx-preference-write.png' | relative_url }}" alt="The complete Java helper transforms its string argument, writes it to SharedPreferences, and applies the edit." width="884" height="120" loading="lazy">
+  <figcaption>The full helper shows the transformation happening before the preference write is applied. <a href="{{ '/assets/writeups/forticlient-reverse-engineering/jadx-preference-write.png' | relative_url }}">Open full-size preference write PNG</a></figcaption>
+</figure>
 
-<figure class="evidence"><img src="{{ '/assets/writeups/forticlient-reverse-engineering/aes-implementation.webp' | relative_url }}" alt="AES-CBC implementation observed in the FortiClient lab" loading="lazy"><figcaption>The key and initialization vector were both recoverable from the application logic.</figcaption></figure>
+The decompiled Java showed that the app used AES in CBC mode and saved the ciphertext as hexadecimal. It also showed that the app bundled a fixed encryption key and a fixed initialization vector. The key management was the issue I could demonstrate here. With access to both the stored value and the app’s bundled material, I could recover the password in this exercise.
 
-The decryption output was:
-
-```text
-WE_INNOVATE_USERNAME
-WE_INNOVATE_PASSWORD
-```
-
-<div class="callout finding"><span class="callout-label">finding</span><p>The lesson is about key management, not the vendor brand: if the key, IV, ciphertext, and algorithm all ship in the client, an analyst can reproduce the transformation offline.</p></div>
+I shared the decompiled logic with ChatGPT, which helped draft the Python proof of concept. My notes record that, when I ran it on the first stored value, the output matched the first password I had entered. I had read the username separately from the XML. The second capture documents the storage change only. There is no separate recovery result for the second password in my notes.
 
 ## Takeaways {#takeaways}
 
-- Start with the simplest artifact: profile files often reveal more than an early native-code detour.
-- Change one input at a time and compare the resulting files. That small experiment tied `ssl.resu` to the password flow.
-- Reconstruct crypto from the implementation, not from the field name. Mode, padding, key, IV, and encoding all matter.
-- Credentials for a real product must never be recoverable from client-side constants in this way. This exercise used only lab-created values.
+Changing one input pointed me to the relevant field. Reading the Java explained why it changed, and the script output verified recovery for one test password. That result applies to the tested sample, the SSL profile, and the local access I had in the lab. I did not establish the same behavior for IPsec, other builds, an ordinary sandboxed app, or a remote user.
+
+For a design review, I’d first ask whether the client needs to retain a reusable password. If it does, I’d check whether the storage design protects that password with a device-bound key instead of one bundled with the app.

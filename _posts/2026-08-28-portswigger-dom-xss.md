@@ -1,17 +1,17 @@
 ---
 published: false
 layout: post
-title: "PortSwigger Web Security Academy: DOM XSS Sinks"
+title: "XSS Across DOM, Reflected, and Stored Contexts"
 date: 2026-08-28
 platform: "PortSwigger Web Security Academy"
 difficulty: "Medium"
 category: "Web Security"
-description: "Six DOM and reflected XSS labs solved by tracing browser-controlled sources into HTML, URL, selector, attribute, and JavaScript sinks."
-reading_time: "8 min"
+description: "Six PortSwigger labs tracing DOM, reflected, and stored XSS through HTML, link targets, selectors, attributes, and inline JavaScript."
+reading_time: "5 min"
 tags: [web, xss, dom-xss, javascript, jquery, burp-suite]
 techniques: [source-to-sink tracing, event handlers, URL scheme abuse, context breaking]
 tools: [Burp Suite, browser devtools]
-disclaimer: "Performed against PortSwigger Web Security Academy labs, an authorized security-training platform. All payloads and endpoints are limited to the supplied lab context."
+disclaimer: "These observations come from intentionally vulnerable training labs."
 toc_items:
   - id: "method"
     label: "The source-to-sink method"
@@ -23,92 +23,61 @@ toc_items:
     label: "Takeaways"
 ---
 
-<div class="info-box"><table><tr><td>Labs</td><td>DOM, reflected, and stored XSS</td></tr><tr><td>Core idea</td><td>Trace attacker-controlled data into its rendering context</td></tr><tr><td>Validation</td><td>Browser behavior and lab success state</td></tr></table></div>
+I worked through six [PortSwigger Web Security Academy XSS labs](https://portswigger.net/web-security/cross-site-scripting). I started with an ordinary value, found where it appeared, then identified the browser context that would parse it. Search input appeared in several cases, but where it landed changed both the proof and the fix.
 
 ## The source-to-sink method {#method}
 
-The common thread across these labs was not a single payload. It was identifying where data entered the page and what API consumed it. I used the application source, browser behavior, and Burp requests to classify the context before choosing a proof-of-execution payload.
-
-| Source | Sink/context | Lab lesson |
-| --- | --- | --- |
-| `location.search` | `innerHTML` | HTML parsing creates executable markup |
-| `location.search` | jQuery `href` | A URL value can become a `javascript:` navigation |
-| `location.hash` | jQuery selector | Old selector APIs interpreted HTML |
-| Search parameter | HTML attribute | Quotes can break out of the intended value |
-| Comment author | Anchor `href` | Stored data can execute on a later click |
-| Search parameter | JavaScript string | Quote termination changes script structure |
+| Case | Source | Sink | Observed effect |
+| --- | --- | --- | --- |
+| DOM HTML | Search query in `location.search` | `innerHTML` assignment | JavaScript alert |
+| DOM link | Feedback return URL in `location.search` | Back link's `href` | Script ran on link activation |
+| DOM selector | URL fragment after `hashchange` | jQuery selector construction | Browser print action in the challenge |
+| Reflected attribute | Blog search query | Quoted search input value | Event handler evaluated |
+| Stored link | Comment website field | Comment author link's `href` | Script ran on clicking the saved link |
+| Reflected script | Blog search query | Inline JavaScript string | JavaScript alert |
 
 ## DOM XSS labs {#dom-labs}
 
-### `innerHTML` from `location.search`
+### 1. DOM XSS in an innerHTML sink
 
-The blog search page copied a query-string value into an element using `innerHTML`. A tag-and-event payload reached the sink and called `alert`:
+A normal search echoed my text above the results. The page script took the value from the URL query and assigned it to `innerHTML`. The browser parsed my test input as markup and showed an alert. For a plain search label, assigning text via `textContent` removes the HTML interpretation entirely.
 
-```html
-<img src=1 onerror=alert('xss')>
-```
+### 2. DOM XSS in a jQuery anchor href
 
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/search-sink.webp' | relative_url }}" alt="PortSwigger DOM XSS search lab result" loading="lazy"><figcaption>The search input was only the visible surface; the unsafe `innerHTML` assignment was the root cause.</figcaption></figure>
+On the feedback page I traced the back link to a query-controlled return path. I consulted Udemy's explanation of JavaScript link destinations and used ChatGPT for a secondary explanation of the sink. The client used the value as a navigation destination without restricting the scheme. Activating the link ran script and showed the script-readable cookie value within the lab.
 
-### jQuery anchor `href` from `location.search`
+The interaction mattered. The first lab interpreted input during rendering, and this lab interpreted it when I clicked the link. Use a fixed return route or validate both the URL scheme and destination before assigning the link.
 
-The feedback page used a `returnPath` value to set an anchor's `href`. Replacing the expected path with a JavaScript URL produced the proof of execution:
+### 3. DOM XSS in a jQuery selector on hash change
 
-```text
-javascript:alert(document.cookie)
-```
+I inspected the auto-scroll behavior and found a handler that decoded the fragment, built a selector from it and tried to scroll a matching post into view. I confirmed the page shipped jQuery 1.8.2 and used [Snyk's version listing](https://security.snyk.io/package/npm/jquery/1.8.2) as research context. The lab-specific evidence came from tracing the page code and observing the browser's print action when the fragment changed.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/feedback-page.webp' | relative_url }}" alt="PortSwigger submit feedback lab page" loading="lazy"><figcaption>URL-valued input must be treated as data, not assigned to navigation properties without validation.</figcaption></figure>
+<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/selector-outcome.webp' | relative_url }}" alt="Web Security Academy hashchange selector lab marked solved" loading="lazy"><figcaption>The browser-side fragment test completed the jQuery selector lab.</figcaption></figure>
 
-### jQuery selector sink on hash change
-
-Another lab used the URL fragment to auto-scroll to a post through jQuery. The page loaded the vulnerable `jquery_1-8-2.js` version, and the selector path could interpret attacker-controlled markup.
-
-The lab payload used an iframe whose `onload` handler appended an image with an event handler:
-
-```html
-<iframe src="https://<lab-host>/#"
-  onload="this.src+='<img src=x onerror=print()>'"
-  hidden="hidden"></iframe>
-```
-
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/hashchange-lab.webp' | relative_url }}" alt="PortSwigger DOM XSS hashchange lab completion" loading="lazy"><figcaption>Hash-based routing is still attacker-controlled input and needs the same sink analysis as query parameters.</figcaption></figure>
+Avoid constructing selectors from raw URL input. A lookup against existing elements with explicit text comparisons removes the need to parse a user-derived selector. Keep the library current as a separate layer of defense.
 
 ## Reflected and stored contexts {#reflected-stored}
 
-### Reflected attribute injection
+### 4. Reflected XSS in a quoted HTML attribute
 
-The search value was reflected into an HTML attribute, but angle brackets were encoded. That restriction did not stop context breaking: closing the attribute and adding an event handler was enough.
+The page encoded angle brackets. I inspected the returned markup and saw my search term inside a quoted input value. The quoting boundary was unsafe, allowing input to become an event-bearing attribute on the existing element. The lab reported success after the browser evaluated it.
 
-```text
-" onmouseover=alert(1) x="
-```
+<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/attribute-outcome.webp' | relative_url }}" alt="Academy reflected attribute XSS lab header and solved banner" loading="lazy"><figcaption>This completion crop excludes the search field and test input.</figcaption></figure>
 
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/jquery-version.webp' | relative_url }}" alt="PortSwigger lab evidence showing the JavaScript dependency version" loading="lazy"><figcaption>Encoding one character class does not make an attribute context safe.</figcaption></figure>
+The template must encode for the entire HTML attribute context. A check limited to angle brackets leaves delimiters relevant to that context uncovered.
 
-### Stored anchor `href`
+### 5. Stored XSS in a comment author link
 
-The comment form stored an author name that later rendered as a link. The same URL-scheme issue applied, but the execution happened when another user clicked the stored author value:
+I followed the website field from the comment form into the author name's link. The value persisted after submission, and clicking the stored author link showed an alert. Unlike the feedback link, this case put the same URL-scheme problem in saved content that a later reader could open.
 
-```text
-javascript:alert(1)
-```
+Validate URLs before storing them and enforce safe schemes during rendering. Attribute escaping alone does not make an arbitrary navigation destination safe.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/stored-xss.webp' | relative_url }}" alt="PortSwigger stored XSS lab result" loading="lazy"><figcaption>Stored XSS changes the timing of exploitation: unsafe data can persist long after submission.</figcaption></figure>
+### 6. Reflected XSS in a JavaScript string
 
-### Reflected JavaScript string
+I used a unique search term to trace the reflection into the analytics snippet. The code placed it in a quoted JavaScript value before building a tracking request. Encoding the value for the later URL use did not protect the earlier script-string boundary. The recorded alert established that the browser executed code at that boundary.
 
-The final lab reflected the query inside a JavaScript string. The payload escaped the string, called `alert`, and opened a new string to keep the surrounding script syntactically valid:
-
-```javascript
-' ';alert(1);' '
-```
-
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-dom-xss/js-string-xss.webp' | relative_url }}" alt="PortSwigger reflected XSS in JavaScript string evidence" loading="lazy"><figcaption>Context determines the delimiter that must be controlled.</figcaption></figure>
+Move data out of inline code where possible, or use a serializer designed for embedding data safely in the chosen JavaScript context.
 
 ## Takeaways {#takeaways}
 
-- Identify the source and sink before reaching for a payload.
-- `innerHTML`, dynamic selectors, navigation properties, and JavaScript string concatenation each require different defenses.
-- Encoding is context-specific. HTML-encoding angle brackets does not protect an attribute or JavaScript string by itself.
-- Stored XSS deserves extra attention because the dangerous value can outlive the request that introduced it.
+Trace where each value enters and how the browser interprets it. The tests exercised three distinct moments: insertion into the DOM, a user activating a link, and a script evaluating a reflected string. Fixes should address the parser at the first unsafe boundary.

@@ -8,11 +8,12 @@ difficulty: "Hard"
 category: "Active Directory"
 featured: true
 description: "An Active Directory attack path built from LDAP metadata, anime-themed usernames, AS-REP roasting, and delegated password-reset rights."
-reading_time: "9 min"
+reading_time: "4 min"
 tags: [active-directory, ldap, kerberos, asrep-roasting, bloodhound, evil-winrm]
 techniques: [user enumeration, credential recovery, ACL abuse, APK analysis]
 tools: [ldapsearch, Kerbrute, Impacket, Evil-WinRM, BloodHound]
-disclaimer: "This article is reconstructed from an authorized training report. The evidence identifies a private lab domain, konoha.htb, and the 192.168.2.200 lab address; it is not presented as a Hack The Box machine because the source does not establish that attribution."
+disclaimer: "Reconstructed from the original Konoha write-up for a private authorized Active Directory lab. The original source does not establish a hosting platform or challenge author."
+featured_order: 3
 toc_items:
   - id: "domain-discovery"
     label: "Domain discovery"
@@ -26,97 +27,32 @@ toc_items:
     label: "Takeaways"
 ---
 
-<div class="info-box"><table><tr><td>Target</td><td>DC at <code>192.168.2.200</code></td></tr><tr><td>Domain</td><td><code>konoha.htb</code></td></tr><tr><td>Environment</td><td>Private authorized AD lab</td></tr><tr><td>Objective</td><td>Document user and privileged attack paths</td></tr></table></div>
+Konoha is the private, authorized AD training lab named in the original write-up. I kept the investigation focused on what the domain evidence and the captured sessions established. The ending shows delegated password changes and a possible access-control path. The final privileged flag remains unverified.
 
 ## Domain discovery {#domain-discovery}
 
-The report opened with the target IP and domain name, then queried the LDAP RootDSE anonymously:
+An anonymous LDAP RootDSE response identified the domain naming context and the domain controller's DNS name, advertised Kerberos and GSSAPI support, and reported domain and forest functional levels. That gave the service inventory an identity context before any domain login.
 
-```bash
-ldapsearch -x -H ldap://192.168.2.200 -s base
-```
-
-<figure class="evidence"><img src="{{ '/assets/writeups/konoha-active-directory/ldap-rootdse.webp' | relative_url }}" alt="LDAP RootDSE output identifying the Konoha domain" loading="lazy"><figcaption>RootDSE metadata confirmed a domain controller and the naming context DC=konoha,DC=htb.</figcaption></figure>
-
-The response exposed useful structure without requiring a domain account:
-
-- `defaultNamingContext: DC=konoha,DC=htb`
-- `dnsHostName: DC.konoha.htb`
-- Kerberos and GSSAPI support
-- domain and forest functional levels
-
-The HTTP service also exposed a themed site. The source report used the visible character names as a hypothesis for a username wordlist.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/konoha-active-directory/website-clues.webp' | relative_url }}" alt="Konoha lab website containing username clues" loading="lazy"><figcaption>Application content supplied the naming pattern used for the next enumeration step.</figcaption></figure>
+The lab's HTTP service used an anime theme. I treated its visible character names as a hypothesis about account naming and used multiple name orderings to avoid relying on a single convention.
 
 ## User enumeration {#user-enumeration}
 
-The generated list included combinations such as `naruto.uzumaki`, `sasuke.uchiha`, and `sakura.haruno`. Kerbrute tested those candidates against the domain controller:
+Kerbrute confirmed that some theme-derived candidates mapped to real domain users. The follow-up used Impacket's AS-REP checks to identify an account without Kerberos pre-authentication. The returned authentication material enabled an offline match for a weak lab password.
 
-```bash
-./kerbrute userenum \
-  --dc 192.168.2.200 \
-  -d konoha.htb \
-  username_list.txt
-```
-
-<figure class="evidence"><img src="{{ '/assets/writeups/konoha-active-directory/kerbrute-users.webp' | relative_url }}" alt="Kerbrute validating usernames in the Konoha lab" loading="lazy"><figcaption>Valid account names turned a theme-based hypothesis into an AD foothold strategy.</figcaption></figure>
-
-The report then tried `GetNPUsers` against candidate accounts to identify users without Kerberos pre-authentication:
-
-```bash
-impacket-GetNPUsers konoha.htb/ \
-  -dc-ip 192.168.2.200 \
-  -usersfile username_list.txt \
-  -format hashcat
-```
-
-The captured hash was cracked to the lab password `sakuraharuno` for `haruno.sakura`.
+This established two contributing conditions: the directory exposed an account with pre-authentication disabled, and the password associated with its response was weak enough to recover from candidates.
 
 ## First access {#first-access}
 
-With the recovered training credential, the report established a remote PowerShell session:
-
-```bash
-evil-winrm -i 192.168.2.200 \
-  -u 'haruno.sakura' \
-  -p 'sakuraharuno'
-```
-
-The source did not find a flag immediately, so it shifted from file hunting to capability analysis. That pivot was important: the next privilege boundary was an identity-management permission, not a local binary exploit.
-
-The report records the user flag as:
-
-<div class="callout root"><span class="callout-label">user flag</span><p><code>ZeroSploit{4D_Is_n0t_S3cur3}</code></p></div>
+The recovered account opened a regular remote PowerShell session through WinRM. The report records a user flag, although the initial file search did not immediately locate it. The next move was to inspect what the account could change inside the directory, where delegated capabilities mattered more than files visible to the shell.
 
 ## ACL path {#acl-path}
 
-The report found that the compromised identity could change another user's password. It then used BloodHound to visualize the delegated relationship and identify a WriteOwner / DACL path.
+BloodHound exposed delegated identity relationships, including a possible WriteOwner/DACL path. The lab material also included a Naruto-themed Android APK. Static analysis found a hint and embedded MD5 value that matched a candidate credential for a different lab identity. I keep that APK-derived identity distinct from the account obtained through the Kerberos finding.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/konoha-active-directory/bloodhound-path.webp' | relative_url }}" alt="BloodHound relationship showing a delegated Active Directory path" loading="lazy"><figcaption>Relationship analysis made the delegated control edge visible.</figcaption></figure>
+The original screenshot records an Impacket DACL edit reporting success. Other captures record successive delegated password resets. The relationship analysis provides context for those actions and for the proposed ownership path. Those are different kinds of evidence. The password reset transcripts record actions taken. The relationship graph identifies possible further control under its collection assumptions. The material stops before a final privileged flag or confirmation of full domain control.
 
-The source also analyzed `naruto.apk` and recovered the lab account `uzumaki.naruto` with the password `Rasenshuriken123$`. The report notes that the password matched a hint and an MD5 value embedded in the APK; this was treated as challenge data, not a general credential-recovery technique.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/konoha-active-directory/apk-analysis.webp' | relative_url }}" alt="JADX analysis of the Naruto lab APK" loading="lazy"><figcaption>APK analysis supplied another authorized lab credential for the AD path.</figcaption></figure>
-
-The documented password-change sequence was:
-
-```bash
-net rpc password uchiha.obito \
-  -U konoha.htb/'uzumaki.naruto'%'Rasenshuriken123$' \
-  -S 192.168.2.200
-
-net rpc password UZUMAKI.KUSHINA \
-  -U konoha.htb/'uchiha.obito'%'Obito123!' \
-  -S 192.168.2.200
-```
-
-The source report labels this as the root-flag phase, but the supplied evidence ends after the delegated password changes and does not show a root-flag value. I am leaving that result open rather than inventing a completion state.
+<figure class="evidence"><img src="{{ '/assets/writeups/konoha-active-directory/acl-evidence.webp' | relative_url }}" alt="Impacket terminal status reads DACL modified successfully" loading="lazy"><figcaption>The existing article&#x27;s archived terminal capture records a directory ACL edit. The command and credential are outside this crop.</figcaption></figure>
 
 ## Takeaways {#takeaways}
 
-- RootDSE is a high-signal first query: naming contexts, hostnames, and supported authentication mechanisms shape the rest of the assessment.
-- Naming conventions from a web application can produce effective candidate usernames, but validation still has to happen against the domain.
-- AS-REP roasting turns a pre-authentication configuration mistake into an offline password-cracking opportunity.
-- In AD, “what can this user change?” can matter more than “what files can this user read?”
-- The report proves a user path and delegated ACL path. It does not prove a final root flag, so the writeup keeps that distinction explicit.
+Manage Kerberos pre-authentication exceptions explicitly. Audit who can change account credentials or object ownership, review inherited ACLs on sensitive groups and accounts, and track WinRM access separately from delegated directory privileges. Verify a reviewed graph edge through the exact permission and object it describes before claiming a privilege transition.

@@ -7,11 +7,11 @@ platform: "PortSwigger Web Security Academy"
 difficulty: "Medium"
 category: "Web Security"
 description: "Four authentication labs demonstrating broken 2FA state, recoverable stay-logged-in cookies, reset poisoning, and password-change brute force."
-reading_time: "9 min"
+reading_time: "5 min"
 tags: [web, authentication, 2fa, password-reset, brute-force, burp-suite]
-techniques: [request sequencing, cookie decoding, header manipulation, response filtering]
+techniques: [session-state analysis, password verification, account recovery, response comparison]
 tools: [Burp Suite, Intruder, email client]
-disclaimer: "Performed against PortSwigger Web Security Academy authentication labs. Usernames, passwords, cookies, exploit-server URLs, and victim data are lab-only; the source's exploit-server hostname is intentionally omitted."
+disclaimer: "These observations come from intentionally vulnerable training labs."
 toc_items:
   - id: "broken-2fa"
     label: "Broken 2FA logic"
@@ -23,88 +23,51 @@ toc_items:
     label: "Password-change brute force"
 ---
 
-<div class="info-box"><table><tr><td>Account</td><td><code>wiener:peter</code> (lab user)</td></tr><tr><td>Victim</td><td><code>carlos</code> (lab user)</td></tr><tr><td>Coverage</td><td>2FA, cookies, reset flow, password change</td></tr><tr><td>Interface</td><td>HTTP requests and email client</td></tr></table></div>
-
-The useful habit across these exercises was to model authentication as a state machine. A correct password is only one state; the application must also bind the second factor, reset token, session, and recovery action to the right identity.
+I used four [PortSwigger Web Security Academy authentication labs](https://portswigger.net/web-security/authentication) to trace what the server trusted during login, session persistence, account recovery and password changes. In each case I first observed the normal flow to see which state the application should have kept on the server.
 
 ## Broken 2FA logic {#broken-2fa}
 
-The first lab exposed a three-request login flow:
+On my own test account I observed three steps. The application accepted the password, served the verification challenge and sent a code, then processed the submitted code. That middle state should tie the pending identity, session and challenge together.
 
-1. `POST /login` submitted the username and password.
-2. `GET /login2` displayed the MFA prompt and triggered delivery of the code.
-3. `POST /login2` verified the submitted code.
+<figure class="evidence session-flow">
+  <ol aria-label="Observed login sequence">
+    <li>Password accepted</li>
+    <li>2FA pending and code sent</li>
+    <li>Code accepted and account page opened</li>
+  </ol>
+  <figcaption>The lab let client-supplied identity change during the pending state. A secure implementation carries that identity forward from step one on the server.</figcaption>
+</figure>
 
-The verification request carried a user-controlled identity value. The source notes changed that value to `carlos` and brute-forced the four-digit code in Burp Intruder while waiting for the victim's code to arrive.
+The lab let the verification flow operate on a different test identity from the one that had supplied the password. In the recorded run, incorrect codes kept the verification page open with HTTP 200. The accepted code produced a redirect to the other account's page. That response distinguished successful verification, and the small code space made the missing account binding worse.
 
-```http
-POST /login2 HTTP/1.1
-...
+**Defensive check.** Tie the code and attempt budget to a short-lived server-side login transaction. Invalidate challenged state after success or expiry and issue an authenticated session only after the same identity passes both factors.
 
-verify=carlos&mfa-code=0000
-```
+## Offline password cracking {#cookie-cracking}
 
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-authentication/mfa-request.webp' | relative_url }}" alt="PortSwigger 2FA lab verification request" loading="lazy"><figcaption>The second-factor request was not strongly bound to the session that initiated it.</figcaption></figure>
+The comments feature contained stored XSS. In the lab, script execution exposed a readable stay-logged-in cookie, and my test listener recorded it. Decoding the Base64 wrapper revealed an account name and an MD5 digest. I recovered a candidate password by guessing and matching its hash against that digest. MD5 offered a fast offline check for each guess.
 
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-authentication/mfa-bruteforce.webp' | relative_url }}" alt="Burp Intruder results for the 2FA lab" loading="lazy"><figcaption>A small response difference identified the valid lab code.</figcaption></figure>
+The recovered credential worked for the designated lab user, and the lab reported completion after account deletion. This joined two distinct failures. Script could read a session-related value, and that value contained a reusable password verifier.
 
-## Cookie cracking {#cookie-cracking}
+**Defensive check.** Fix the stored XSS at the output sink. Use opaque, revocable session tokens, set appropriate cookie flags and keep password verifiers server-side under a dedicated password-hashing scheme.
 
-The stay-logged-in cookie encoded the username and an MD5 digest:
+## Password reset poisoning via middleware {#reset-poisoning}
 
-```text
-Y2FybG9zOjI2MzIzYzE2ZDVmNGRhYmZmM2JiMTM2ZjI0NjBhOTQ
-```
+First I requested a reset for my own lab account and followed the email link. I identified the issue request, the token-bearing link and the password update that consumed the token. That baseline isolated where the hostname mattered.
 
-Base64 decoding produced:
+The middleware reused client-influenced host information when generating the absolute URL. In the lab run, the other test user's click reached my listener with the reset token, and the application subsequently accepted a password change. The solved page showed that test user's account.
 
-```text
-carlos:26323c16d5f4dabff3bb136f2460a943
-```
+<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-authentication/reset-outcome.webp' | relative_url }}" alt="Academy password-reset poisoning lab header marked solved" loading="lazy"><figcaption>The lab marked completion after login to the designated account with the changed password.</figcaption></figure>
 
-The digest matched the MD5 of the lab password `onceuponatime`:
+**Defensive check.** Generate recovery links using a configured origin, and verify how the proxy normalizes forwarded headers. Keep recovery tokens short-lived, single-use and bound to the account. Expire relevant sessions after a successful reset.
 
-```text
-MD5("onceuponatime") = 26323c16d5f4dabff3bb136f2460a943
-```
+## Password brute force via password change {#password-change}
 
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-authentication/cookie-decode.webp' | relative_url }}" alt="Decoded stay-logged-in cookie from the authentication lab" loading="lazy"><figcaption>Encoding is not encryption, and a fast unsalted hash is poor password protection.</figcaption></figure>
+I began by supplying a wrong current password. In the ordinary form submission, this locked my test account. A second comparison used disagreeing new-password fields. That validation branch returned different messages for a wrong current password and a matching one, without first applying the same lockout behavior I observed in the baseline.
 
-The source exercise used an XSS comment payload to make the victim's browser send its cookie to a lab-controlled server. The public version does not reproduce the exploit-server URL.
+The response comparison exposed the matching password candidate for the other lab account. The source records completion, with the response differences visible in the capture. The mismatched new-password fields were part of the comparison, and the evidence shows password verification rather than a successful password update through that branch.
 
-## Reset poisoning {#reset-poisoning}
+**Defensive check.** Resolve the account from authenticated server state, rate-limit verification consistently, and use uniform responses where disclosing validation order would expose a password oracle. Check that every rejected request leaves both credentials and effective session permissions in their intended state.
 
-The password-reset workflow sent a tokenized link to the selected user's email. The reset URL was constructed using request metadata, so the source notes supplied an `X-Forwarded-Host` value pointing to a lab exploit server. When `carlos` followed the link, the token appeared in the server's access log.
+## Takeaways {#takeaways}
 
-```http
-POST /forgot-password HTTP/1.1
-Host: <lab-host>
-X-Forwarded-Host: <authorized-exploit-server>
-
-username=carlos
-```
-
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-authentication/reset-poisoning.webp' | relative_url }}" alt="PortSwigger password reset poisoning request" loading="lazy"><figcaption>The reset link trusted a host header that should not have controlled password-reset URLs.</figcaption></figure>
-
-This is a workflow flaw, not a cryptographic break. A reset token can be strong and still be disclosed through an attacker-controlled delivery URL.
-
-## Password-change brute force {#password-change}
-
-The final lab had an account-locking behavior that looked like a defense. Sending a wrong current password caused a lock, but the application handled mismatched new-password fields differently. That response difference enabled a brute-force strategy:
-
-```text
-current-password=<candidate>
-new-password=one
-new-password-confirm=two
-```
-
-The Intruder filter searched for `Current password is incorrect`, allowing the valid current password to stand out without repeatedly locking the account.
-
-<figure class="evidence"><img src="{{ '/assets/writeups/portswigger-authentication/password-bruteforce.webp' | relative_url }}" alt="Burp request and response for password-change brute force" loading="lazy"><figcaption>Validation order and response wording created an observable oracle.</figcaption></figure>
-
-## Takeaways
-
-- Bind every authentication step to the same server-side identity and session.
-- Base64 and unsalted MD5 do not protect a password-derived cookie.
-- Reset URLs must use a trusted, configured origin and should not be built from arbitrary forwarding headers.
-- Rate limits are only useful if every branch enforces them consistently and responses do not reveal a bypass condition.
+Treat each authentication transition as a transaction with a server-owned identity. A successful password check, a reset link, and a remembered session each carry different authority. Test the error paths with the same care as successful login.
