@@ -1,7 +1,7 @@
 ---
 layout: page
 title: About
-description: "A concise profile of Zeyad Karim's hands-on cybersecurity focus and research practice."
+description: "Cybersecurity Engineer"
 permalink: /about/
 ---
 
@@ -23,6 +23,20 @@ permalink: /about/
     </ul>
 
     <div class="social-links"><a href="https://github.com/Zeyad-Karim" target="_blank" rel="noopener">github ↗</a><a href="{{ '/writeups/' | relative_url }}">research library →</a></div>
+
+    <section aria-labelledby="about-projects">
+      <h2 id="about-projects">Projects</h2>
+      <h3><a href="https://github.com/ahmeddGoharyy/Digital-Forensics-Agent">Malware Triage &amp; Digital Forensics System</a></h3>
+      <p>Cyshield R&amp;D team project</p>
+      <p>I co-designed a CLI and MCP-based malware-triage pipeline that integrates VirusTotal and Ghidra and produces JSON and HTML reports with indicators of compromise, malware-family attribution, and MITRE ATT&amp;CK mappings. I also performed dynamic analysis in an internet-isolated physical sandbox alongside CAPE Sandbox to investigate runtime behavior, network activity, and persistence.</p>
+
+      <h3><a href="https://khaled0xo1.github.io/phishtank-landing/">PhishTank</a></h3>
+      <p>AI-enhanced email phishing detection system · Graduation project</p>
+      <p>I built a modular FastAPI pipeline using fine-tuned BERT, URL and header analysis, OCR and QR/PDF extraction, NLLB translation, and LIME explanations. The analyst dashboard combines those signals into Safe, Suspicious, or Malicious verdicts.</p>
+
+      <h3><a href="https://github.com/Zeyad-Karim/TLS-Certificate-Validator-Extension">TLS Certificate Validator</a></h3>
+      <p>I co-built a Chrome extension that exposes certificate and connection details using the Chrome DevTools Protocol.</p>
+    </section>
   </div>
   <aside class="about-aside">
     <h2>profile.txt</h2>
