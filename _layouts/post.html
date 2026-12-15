@@ -6,6 +6,11 @@ layout: default
     <header class="post-header">
       <div class="post-kicker"><span class="status-dot"></span>{{ page.category }} <span class="kicker-slash">/</span> {{ page.platform }}</div>
       <h1 class="post-title-main">{{ page.title }}</h1>
+      {% if page.url == '/writeups/root-me-web-exploitation/' %}
+      <img src="{{ '/assets/writeups/root-me-web-exploitation/banner.webp' | relative_url }}"
+           alt="A browser input connected to a terminal and a file folder"
+           width="1732" height="908" style="display: block; width: 100%; height: auto; margin: 1rem 0;">
+      {% endif %}
       {% if page.description %}<p class="post-lede">{{ page.description }}</p>{% endif %}
       <div class="post-meta-grid">
         <div><span class="meta-label">platform</span><strong>{{ page.platform }}</strong></div>
